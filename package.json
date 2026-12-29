@@ -1,0 +1,32 @@
+{
+  "name": "pixo-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PIXO community platform monorepo foundation",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @pixo/web --filter @pixo/api dev",
+    "dev:web": "pnpm --filter @pixo/web dev",
+    "dev:api": "pnpm --filter @pixo/api dev",
+    "build": "pnpm -r build",
+    "lint": "eslint .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.79.0"
+  }
+}
