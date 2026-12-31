@@ -39,6 +39,14 @@ export default tseslint.config(
     },
   },
   {
+    files: ['apps/api/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: globals.node,
+    },
+  },
+  {
     files: ['apps/api/**/*.cjs'],
     languageOptions: {
       ecmaVersion: 2022,

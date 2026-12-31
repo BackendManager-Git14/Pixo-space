@@ -16,12 +16,15 @@
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:integration": "pnpm --filter @pixo/api test:integration",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:generate": "pnpm --filter @pixo/api db:generate",
     "db:validate": "pnpm --filter @pixo/api db:validate",
     "db:migrate:status": "pnpm --filter @pixo/api db:migrate:status",
-    "db:migrate:deploy": "pnpm --filter @pixo/api db:migrate:deploy"
+    "db:migrate:deploy": "pnpm --filter @pixo/api db:migrate:deploy",
+    "db:test:migrate:status": "pnpm --filter @pixo/api db:test:migrate:status",
+    "db:test:migrate:deploy": "pnpm --filter @pixo/api db:test:migrate:deploy"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

@@ -13,7 +13,9 @@ The project is being developed as a modular, maintainable, secure full-stack app
 ## Documentation Index
 
 - [Database Design Roadmap](docs/database/DATABASE_DESIGN_ROADMAP.md) — Conceptual entity inventory, Phases 0–8, exit gates, and database rules to investigate.
-- [Open Decisions Register](docs/decisions/OPEN_DECISIONS.md) — Unresolved product, architecture, and API questions awaiting review.
+- [Database Schema Reference](docs/database/DATABASE_SCHEMA_REFERENCE.md) — WP3 finalized 37-model schema, custom PostgreSQL 18 constraints, triggers, and referential actions.
+- [Migration & Collaboration Workflow](docs/database/MIGRATION_WORKFLOW.md) — Per-developer DB setup, migration commands, test-DB safety guard, failed-migration recovery, and CI.
+- [Open Decisions Register](docs/decisions/OPEN_DECISIONS.md) — Product, architecture, and API decisions (resolved WP3 items and remaining `OPEN` items).
 - [Project Progress & Change Control](docs/PROJECT_PROGRESS.md) — Task checkpoint table and mandatory sequential roadmap rules.
 
 ---
@@ -339,11 +341,11 @@ Tests must be introduced alongside implementation, not postponed until the entir
 
 Docker is **not** required; the current development environment uses a locally installed PostgreSQL 18 service.
 
-> **Database note:** Prisma 7 tooling and `PrismaService`/`PrismaModule` are installed (WP1 foundation), while business models, enums, migrations, and seed scripts are **not yet implemented**. `DATABASE_URL` and `TEST_DATABASE_URL` are optional during current foundation startup, and the backend starts cleanly without connecting to PostgreSQL.
+> **Database note:** Prisma 7 tooling (`WP1`), the finalized 37-model / 8-enum schema, initial PostgreSQL `18` migration SQL with custom integrity constraints/triggers, integration test suite, and CI workflow (`WP3`) are implemented in source. Seed scripts are **not yet implemented**. `DATABASE_URL` and `TEST_DATABASE_URL` remain optional for backend startup during foundation work; live migration deployment and integration tests require configuring a local `pixo_test_<developer_identifier>` database.
 
 1. Install the supported Node.js LTS version (`>=22.0.0`; initialized with `v24.11.1`).
 2. Enable or use Corepack (provides pinned `pnpm@10.34.10`).
-3. Ensure PostgreSQL `18` is installed locally if you plan to configure database connections. Each developer should maintain two separate local databases: one for development (for example, `pixo_dev`) and a separate one for automated tests (for example, `pixo_test`). Never point `TEST_DATABASE_URL` at your development database.
+3. Ensure PostgreSQL `18` is installed locally if you plan to configure database connections. Each developer must maintain two separate local databases with private credentials: `pixo_dev_<developer_identifier>` for development (for example, `pixo_dev_krishna`) and `pixo_test_<developer_identifier>` for automated tests (for example, `pixo_test_krishna`). GitHub Actions CI uses a separate ephemeral `pixo_test_ci` database. Migrations are shared through Git, never through shared database instances. Never point `TEST_DATABASE_URL` at your development database or run destructive test operations against development or production databases.
 4. Install dependencies from the repository root:
 
    ```bash
@@ -388,28 +390,31 @@ See [`apps/api/prisma/README.md`](apps/api/prisma/README.md) for detailed Prisma
 
 **Root (`package.json`):**
 
-| Script              | Command                                                     | Purpose                                      |
-| ------------------- | ----------------------------------------------------------- | -------------------------------------------- |
-| `dev`               | `pnpm --parallel --filter @pixo/web --filter @pixo/api dev` | Run both dev servers                         |
-| `dev:web`           | `pnpm --filter @pixo/web dev`                               | Run `@pixo/web` dev server                   |
-| `dev:api`           | `pnpm --filter @pixo/api dev`                               | Run `@pixo/api` dev server                   |
-| `build`             | `pnpm -r build`                                             | Build all workspace apps                     |
-| `lint`              | `eslint .`                                                  | Run ESLint across workspace                  |
-| `typecheck`         | `pnpm -r typecheck`                                         | Run TypeScript checks across apps            |
-| `test`              | `pnpm -r test`                                              | Run tests across apps                        |
-| `format`            | `prettier --write .`                                        | Format files with Prettier                   |
-| `format:check`      | `prettier --check .`                                        | Verify Prettier formatting                   |
-| `db:generate`       | `pnpm --filter @pixo/api db:generate`                       | Generate Prisma Client (gitignored)          |
-| `db:validate`       | `pnpm --filter @pixo/api db:validate`                       | Validate `apps/api/prisma/schema.prisma`     |
-| `db:migrate:status` | `pnpm --filter @pixo/api db:migrate:status`                 | Check migration status (requires `.env`)     |
-| `db:migrate:deploy` | `pnpm --filter @pixo/api db:migrate:deploy`                 | Apply committed migrations (requires `.env`) |
+| Script                   | Command                                                     | Purpose                                         |
+| ------------------------ | ----------------------------------------------------------- | ----------------------------------------------- |
+| `dev`                    | `pnpm --parallel --filter @pixo/web --filter @pixo/api dev` | Run both dev servers                            |
+| `dev:web`                | `pnpm --filter @pixo/web dev`                               | Run `@pixo/web` dev server                      |
+| `dev:api`                | `pnpm --filter @pixo/api dev`                               | Run `@pixo/api` dev server                      |
+| `build`                  | `pnpm -r build`                                             | Build all workspace apps                        |
+| `lint`                   | `eslint .`                                                  | Run ESLint across workspace                     |
+| `typecheck`              | `pnpm -r typecheck`                                         | Run TypeScript checks across apps               |
+| `test`                   | `pnpm -r test`                                              | Run unit tests across apps                      |
+| `test:integration`       | `pnpm --filter @pixo/api test:integration`                  | Run PostgreSQL 18 integration tests             |
+| `format`                 | `prettier --write .`                                        | Format files with Prettier                      |
+| `format:check`           | `prettier --check .`                                        | Verify Prettier formatting                      |
+| `db:generate`            | `pnpm --filter @pixo/api db:generate`                       | Generate Prisma Client (gitignored)             |
+| `db:validate`            | `pnpm --filter @pixo/api db:validate`                       | Validate `apps/api/prisma/schema.prisma`        |
+| `db:migrate:status`      | `pnpm --filter @pixo/api db:migrate:status`                 | Check migration status on `DATABASE_URL`        |
+| `db:migrate:deploy`      | `pnpm --filter @pixo/api db:migrate:deploy`                 | Apply committed migrations to `DATABASE_URL`    |
+| `db:test:migrate:status` | `pnpm --filter @pixo/api db:test:migrate:status`            | Check status on guarded `TEST_DATABASE_URL`     |
+| `db:test:migrate:deploy` | `pnpm --filter @pixo/api db:test:migrate:deploy`            | Apply migrations to guarded `TEST_DATABASE_URL` |
 
 _(When the global `pnpm` shim is unavailable, run recursive commands directly with `corepack pnpm -r <script>`, database commands with `corepack pnpm --filter @pixo/api <script>`, and root lint/format with `corepack pnpm lint` / `corepack pnpm format:check`.)_
 
 **App-level scripts:**
 
 - `@pixo/web`: `dev`, `build`, `preview`, `lint`, `typecheck`, `test` (Vitest).
-- `@pixo/api`: `dev`, `build`, `start`, `lint`, `typecheck` (checks both `src/` and `prisma.config.ts`), `test` (Jest in ESM mode), `db:generate`, `db:validate`, `db:migrate:status`, `db:migrate:deploy`.
+- `@pixo/api`: `dev`, `build`, `start`, `lint`, `typecheck` (checks `src/`, `prisma.config.ts`, and `test/`), `test` (Jest in ESM mode), `test:integration` (guarded PostgreSQL 18 suite), `db:generate`, `db:validate`, `db:migrate:status`, `db:migrate:deploy`, `db:test:migrate:status`, `db:test:migrate:deploy`.
 
 ### Standard Verification Order (Fresh Clone)
 
@@ -460,10 +465,8 @@ _Re-run checks whenever code or configuration is changed._
 
 ### Not Yet Implemented
 
-- Finalized database architecture.
-- Prisma data models.
-- Database migrations.
-- Authentication and session flows.
+- Seed data scripts (awaiting approved category/interest lists).
+- Authentication and session application flows.
 - User and community domain functionality.
 - Posts, comments, and votes.
 - Messaging implementation.

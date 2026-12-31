@@ -1,16 +1,30 @@
-// PIXO Platform — Prisma 7 Schema Foundation (WP1)
+// =============================================================================
+// PIXO Platform — Prisma 7 Domain Schema (WP3 Finalized Database Baseline)
+// =============================================================================
 //
-// Scope: Generator and datasource foundation only.
-// Do NOT add business models, enums, or relationships until the approved
-// database design gates (WP2+) authorize them.
+// Scope:
+// - 32 original conceptual entities preserved with approved module ownership
+// - 5 approved WP3 security & authorization entities added:
+//   PlatformRoleAssignment, EmailVerificationToken, PasswordResetToken,
+//   MfaFactor, MfaRecoveryCode
+// - Total: 37 models, 8 approved enums
 //
-// Approved conventions for future models:
-// - UUID v4 primary keys and UUID foreign keys (@db.Uuid)
-// - TIMESTAMPTZ(6) timestamps stored in UTC (@db.Timestamptz(6))
+// Prisma 7 conventions:
+// - Datasource URL lives in `apps/api/prisma.config.ts` (not in schema.prisma).
+// - Native ESM client generated to `apps/api/src/generated/prisma` (gitignored).
+// - Singular PascalCase models, camelCase Prisma fields
 // - PostgreSQL snake_case table/column names via @@map and @map
-// - Prisma camelCase field names
+// - UUID v4 primary keys and foreign keys (@db.Uuid)
+// - TIMESTAMPTZ(6) UTC timestamps (@db.Timestamptz(6))
+// - Explicit, conservative referential actions (no blanket Cascade)
 //
-// Datasource URL is configured in `apps/api/prisma.config.ts` (Prisma 7 convention).
+// Non-Prisma PostgreSQL constraints (CHECKs, partial unique indexes, composite
+// FKs, deferred 1:1 conversation participant triggers, 1-level comment reply
+// trigger, active-ban trigger, single-use token/recovery-code guards, and
+// AuditEvent immutability) are implemented in the initial migration SQL under
+// `apps/api/prisma/migrations/` and documented in
+// `docs/database/DATABASE_SCHEMA_REFERENCE.md`.
+// =============================================================================
 
 generator client {
   provider = "prisma-client"
@@ -19,4 +33,969 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+// =============================================================================
+// APPROVED ENUMS
+// =============================================================================
+
+enum PlatformRole {
+  PIXO_OWNER
+  PIXO_ADMIN
+  PLATFORM_MODERATOR
+
+  @@map("platform_role")
+}
+
+enum MfaFactorType {
+  TOTP
+
+  @@map("mfa_factor_type")
+}
+
+enum ProfileVisibility {
+  PUBLIC
+  PRIVATE
+
+  @@map("profile_visibility")
+}
+
+enum MessagePermission {
+  EVERYONE
+  FOLLOWERS_ONLY
+  NOBODY
+
+  @@map("message_permission")
+}
+
+enum CommunityVisibility {
+  PUBLIC
+  PRIVATE
+
+  @@map("community_visibility")
+}
+
+enum CommunityMembershipStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  LEFT
+  REMOVED
+
+  @@map("community_membership_status")
+}
+
+enum VoteType {
+  UPVOTE
+  DOWNVOTE
+
+  @@map("vote_type")
+}
+
+enum MediaProcessingStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+  QUARANTINED
+
+  @@map("media_processing_status")
+}
+
+// =============================================================================
+// 1. IDENTITY, PLATFORM ROLES & AUTHENTICATION
+//    Owners: UsersModule (User, UserPrivacySettings, PlatformRoleAssignment)
+//            AuthModule  (Session, EmailVerificationToken, PasswordResetToken,
+//                         MfaFactor, MfaRecoveryCode)
+// =============================================================================
+
+model User {
+  id                    String    @id @default(uuid()) @db.Uuid
+  // Nullable solely to support permanent erasure/anonymization (DEC-004).
+  // PostgreSQL CHECK enforces NOT NULL whenever erased_at IS NULL.
+  username              String?
+  usernameNormalized    String?   @unique @map("username_normalized")
+  email                 String?
+  emailNormalized       String?   @unique @map("email_normalized")
+  passwordHash          String?   @map("password_hash")
+  emailVerifiedAt       DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  // Neutral status string — broader account moderation/status enum not frozen in WP3.
+  status                String
+  displayName           String?   @map("display_name")
+  bio                   String?
+  avatarMediaId         String?   @unique @map("avatar_media_id") @db.Uuid
+  // Onboarding tour progress persisted per PRD §5.12.
+  onboardingCompletedAt DateTime? @map("onboarding_completed_at") @db.Timestamptz(6)
+  onboardingSkippedAt   DateTime? @map("onboarding_skipped_at") @db.Timestamptz(6)
+  // 30-day account-deletion recovery lifecycle (DEC-004).
+  deletionRequestedAt   DateTime? @map("deletion_requested_at") @db.Timestamptz(6)
+  deactivatedAt         DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  deletionScheduledFor  DateTime? @map("deletion_scheduled_for") @db.Timestamptz(6)
+  deletionCancelledAt   DateTime? @map("deletion_cancelled_at") @db.Timestamptz(6)
+  erasedAt              DateTime? @map("erased_at") @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Identity, roles, auth & onboarding relations
+  avatarMedia             Media?                   @relation("UserAvatar", fields: [avatarMediaId], references: [id], onDelete: SetNull)
+  platformRoles           PlatformRoleAssignment[] @relation("PlatformRoleUser")
+  platformRolesGranted    PlatformRoleAssignment[] @relation("PlatformRoleGrantedBy")
+  sessions                Session[]
+  emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens     PasswordResetToken[]
+  mfaFactors              MfaFactor[]
+  mfaRecoveryCodes        MfaRecoveryCode[]
+  privacySettings         UserPrivacySettings?
+  interests               UserInterest[]
+
+  // Social graph relations
+  following          Follow[]        @relation("FollowFollower")
+  followers          Follow[]        @relation("FollowFollowed")
+  sentFollowRequests FollowRequest[] @relation("FollowRequestRequester")
+  recvFollowRequests FollowRequest[] @relation("FollowRequestTarget")
+  blocksInitiated    Block[]         @relation("BlockBlocker")
+  blocksReceived     Block[]         @relation("BlockBlocked")
+
+  // Community relations
+  communityOwnerships   CommunityOwner[]      @relation("CommunityOwnerUser")
+  communityMemberships  CommunityMembership[] @relation("CommunityMemberUser")
+  membershipsApproved   CommunityMembership[] @relation("CommunityMembershipReviewer")
+  communityBansReceived CommunityBan[]        @relation("CommunityBanSubject")
+  communityBansIssued   CommunityBan[]        @relation("CommunityBanActor")
+  communityBansReversed CommunityBan[]        @relation("CommunityBanReversedBy")
+
+  // Content & media relations
+  posts         Post[]         @relation("PostAuthor")
+  postRevisions PostRevision[] @relation("PostRevisionActor")
+  postDrafts    PostDraft[]    @relation("PostDraftAuthor")
+  comments      Comment[]      @relation("CommentAuthor")
+  votes         Vote[]         @relation("VoteUser")
+  uploadedMedia Media[]        @relation("MediaUploader")
+
+  // Messaging relations
+  conversationsLow         Conversation[]            @relation("ConversationParticipantLow")
+  conversationsHigh        Conversation[]            @relation("ConversationParticipantHigh")
+  conversationParticipants ConversationParticipant[]
+  messagesSent             Message[]                 @relation("MessageSender")
+  messageRequestsSent      MessageRequest[]          @relation("MessageRequestSender")
+  messageRequestsReceived  MessageRequest[]          @relation("MessageRequestRecipient")
+
+  // Notifications, moderation & audit relations
+  notificationsReceived Notification[]     @relation("NotificationRecipient")
+  notificationsActed    Notification[]     @relation("NotificationActor")
+  reportsSubmitted      Report[]           @relation("ReportReporter")
+  reportsAssigned       Report[]           @relation("ReportReviewer")
+  moderationActions     ModerationAction[] @relation("ModerationActionActor")
+  appealsSubmitted      Appeal[]           @relation("AppealAppellant")
+  appealsReviewed       Appeal[]           @relation("AppealReviewer")
+  auditEventsActed      AuditEvent[]       @relation("AuditEventActor")
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([deletionScheduledFor])
+  @@map("users")
+}
+
+model PlatformRoleAssignment {
+  id              String       @id @default(uuid()) @db.Uuid
+  userId          String       @map("user_id") @db.Uuid
+  role            PlatformRole
+  // Nullable + SetNull permits bootstrap assignment and preserves history.
+  grantedByUserId String?      @map("granted_by_user_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt       DateTime?    @map("revoked_at") @db.Timestamptz(6)
+
+  user      User  @relation("PlatformRoleUser", fields: [userId], references: [id], onDelete: Restrict)
+  grantedBy User? @relation("PlatformRoleGrantedBy", fields: [grantedByUserId], references: [id], onDelete: SetNull)
+
+  // Partial unique active assignment index (WHERE revoked_at IS NULL) lives in migration SQL.
+  @@index([userId, revokedAt])
+  @@index([role, revokedAt])
+  @@index([grantedByUserId])
+  @@map("platform_role_assignments")
+}
+
+model Session {
+  id                   String    @id @default(uuid()) @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  // Opaque session token hash only (never store raw cookie token values).
+  sessionHash          String    @unique @map("session_hash")
+  rotatedFromSessionId String?   @map("rotated_from_session_id") @db.Uuid
+  userAgent            String?   @map("user_agent")
+  ipAddress            String?   @map("ip_address")
+  deviceLabel          String?   @map("device_label")
+  lastUsedAt           DateTime  @map("last_used_at") @db.Timestamptz(6)
+  // 7-day sliding idle expiry (enforced <= absoluteExpiresAt).
+  expiresAt            DateTime  @map("expires_at") @db.Timestamptz(6)
+  // 30-day absolute session lifetime (ARC-002).
+  absoluteExpiresAt    DateTime  @map("absolute_expires_at") @db.Timestamptz(6)
+  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedReason        String?   @map("revoked_reason")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rotatedFrom Session?  @relation("SessionRotation", fields: [rotatedFromSessionId], references: [id], onDelete: SetNull)
+  rotatedTo   Session[] @relation("SessionRotation")
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([userId, revokedAt, absoluteExpiresAt])
+  @@index([rotatedFromSessionId])
+  @@map("sessions")
+}
+
+model EmailVerificationToken {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  // SHA-256 token hash only; raw tokens are never stored.
+  tokenHash     String    @unique @map("token_hash")
+  // 24-hour expiry enforced by application code.
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(6)
+  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Partial unique active token index (WHERE used_at IS NULL AND invalidated_at IS NULL)
+  // and single-use immutability trigger live in migration SQL.
+  @@index([userId, usedAt, invalidatedAt, expiresAt])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  // SHA-256 token hash only; raw tokens are never stored.
+  tokenHash     String    @unique @map("token_hash")
+  // 30-minute expiry enforced by application code.
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(6)
+  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Partial unique active token index (WHERE used_at IS NULL AND invalidated_at IS NULL)
+  // and single-use immutability trigger live in migration SQL.
+  @@index([userId, usedAt, invalidatedAt, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model MfaFactor {
+  id                   String        @id @default(uuid()) @db.Uuid
+  userId               String        @map("user_id") @db.Uuid
+  type                 MfaFactorType @default(TOTP)
+  // Application-encrypted TOTP secret (never plaintext, never one-way hashed).
+  secretCiphertext     String        @map("secret_ciphertext")
+  // Key version identifier for rotation; actual encryption keys never enter PostgreSQL.
+  encryptionKeyVersion String        @map("encryption_key_version")
+  isActive             Boolean       @default(false) @map("is_active")
+  confirmedAt          DateTime?     @map("confirmed_at") @db.Timestamptz(6)
+  lastUsedAt           DateTime?     @map("last_used_at") @db.Timestamptz(6)
+  disabledAt           DateTime?     @map("disabled_at") @db.Timestamptz(6)
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recoveryCodes MfaRecoveryCode[]
+
+  // Target key for composite FK from mfa_recovery_codes (ensures same owner user).
+  @@unique([id, userId])
+  // Partial unique active factor index (WHERE is_active = true AND disabled_at IS NULL)
+  // lives in migration SQL.
+  @@index([userId, isActive, disabledAt])
+  @@map("mfa_factors")
+}
+
+model MfaRecoveryCode {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  mfaFactorId String    @map("mfa_factor_id") @db.Uuid
+  // Secure one-way hash only; single-use enforced in migration SQL trigger + app.
+  codeHash    String    @map("code_hash")
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mfaFactor MfaFactor @relation(fields: [mfaFactorId], references: [id], onDelete: Cascade)
+
+  @@unique([mfaFactorId, codeHash])
+  @@unique([userId, codeHash])
+  @@index([userId, usedAt])
+  @@map("mfa_recovery_codes")
+}
+
+model UserPrivacySettings {
+  id                String            @id @default(uuid()) @db.Uuid
+  userId            String            @unique @map("user_id") @db.Uuid
+  profileVisibility ProfileVisibility @default(PUBLIC) @map("profile_visibility")
+  messagePermission MessagePermission @default(EVERYONE) @map("message_permission")
+  showOnlineStatus  Boolean           @default(true) @map("show_online_status")
+  // Field-level visibility settings pending detailed API/UI specification.
+  fieldVisibility   Json?             @map("field_visibility")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_privacy_settings")
+}
+
+// =============================================================================
+// 2. ONBOARDING
+//    Owner: UsersModule (Interest, UserInterest)
+// =============================================================================
+
+model Interest {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users UserInterest[]
+
+  @@map("interests")
+}
+
+model UserInterest {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  interestId String   @map("interest_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  interest Interest @relation(fields: [interestId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, interestId])
+  @@index([interestId])
+  @@map("user_interests")
+}
+
+// =============================================================================
+// 3. SOCIAL GRAPH
+//    Owner: SocialGraphModule (Follow, FollowRequest, Block)
+//    Note: Self-follow, self-request, and self-block CHECKs live in migration SQL.
+// =============================================================================
+
+model Follow {
+  id         String   @id @default(uuid()) @db.Uuid
+  followerId String   @map("follower_id") @db.Uuid
+  followedId String   @map("followed_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  follower User @relation("FollowFollower", fields: [followerId], references: [id], onDelete: Restrict)
+  followed User @relation("FollowFollowed", fields: [followedId], references: [id], onDelete: Restrict)
+
+  @@unique([followerId, followedId])
+  @@index([followedId, createdAt])
+  @@map("follows")
+}
+
+model FollowRequest {
+  id          String    @id @default(uuid()) @db.Uuid
+  requesterId String    @map("requester_id") @db.Uuid
+  targetId    String    @map("target_id") @db.Uuid
+  // Neutral status string — full transition set remains open.
+  status      String
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz(6)
+
+  requester User @relation("FollowRequestRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  target    User @relation("FollowRequestTarget", fields: [targetId], references: [id], onDelete: Restrict)
+
+  @@index([requesterId, targetId, status])
+  @@index([targetId, status, createdAt])
+  @@map("follow_requests")
+}
+
+model Block {
+  id        String   @id @default(uuid()) @db.Uuid
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  blocker User @relation("BlockBlocker", fields: [blockerId], references: [id], onDelete: Restrict)
+  blocked User @relation("BlockBlocked", fields: [blockedId], references: [id], onDelete: Restrict)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("blocks")
+}
+
+// =============================================================================
+// 4. COMMUNITIES
+//    Owner: CommunitiesModule (Category, Community, CommunityOwner,
+//           CommunityMembership, CommunityBan, CommunityTag)
+//    Note: One required primary category per community; no multi-category table.
+//    Co-owner governance (DEC-005) and publishing modes (DEC-006) remain OPEN.
+// =============================================================================
+
+model Category {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  communities Community[] @relation("CommunityPrimaryCategory")
+
+  @@map("categories")
+}
+
+model Community {
+  id                String              @id @default(uuid()) @db.Uuid
+  name              String
+  slug              String              @unique
+  description       String
+  iconMediaId       String?             @unique @map("icon_media_id") @db.Uuid
+  visibility        CommunityVisibility
+  // Approved rule: one required primary category per community (no multi-category).
+  primaryCategoryId String              @map("primary_category_id") @db.Uuid
+  // Neutral status & permission strings — exact values pending DEC-005 / DEC-006.
+  status            String
+  publishingMode    String              @map("publishing_mode")
+  commentsEnabled   Boolean             @default(true) @map("comments_enabled")
+  votesEnabled      Boolean             @default(true) @map("votes_enabled")
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  iconMedia       Media?   @relation("CommunityIcon", fields: [iconMediaId], references: [id], onDelete: SetNull)
+  primaryCategory Category @relation("CommunityPrimaryCategory", fields: [primaryCategoryId], references: [id], onDelete: Restrict)
+
+  owners      CommunityOwner[]
+  memberships CommunityMembership[]
+  bans        CommunityBan[]
+  tags        CommunityTag[]
+  posts       Post[]
+  drafts      PostDraft[]
+
+  @@index([primaryCategoryId])
+  @@index([visibility, status, createdAt])
+  @@map("communities")
+}
+
+model CommunityOwner {
+  id          String   @id @default(uuid()) @db.Uuid
+  communityId String   @map("community_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  community Community @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  user      User      @relation("CommunityOwnerUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([communityId, userId])
+  @@index([userId])
+  @@map("community_owners")
+}
+
+model CommunityMembership {
+  id                String                    @id @default(uuid()) @db.Uuid
+  communityId       String                    @map("community_id") @db.Uuid
+  userId            String                    @map("user_id") @db.Uuid
+  status            CommunityMembershipStatus
+  reviewedById      String?                   @map("reviewed_by_id") @db.Uuid
+  requestedAt       DateTime                  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  // 30-day pending request expiry (DEC-007).
+  expiresAt         DateTime?                 @map("expires_at") @db.Timestamptz(6)
+  reviewedAt        DateTime?                 @map("reviewed_at") @db.Timestamptz(6)
+  joinedAt          DateTime?                 @map("joined_at") @db.Timestamptz(6)
+  cancelledAt       DateTime?                 @map("cancelled_at") @db.Timestamptz(6)
+  rejectedAt        DateTime?                 @map("rejected_at") @db.Timestamptz(6)
+  // 7-day rejection cooldown (DEC-007).
+  reapplyEligibleAt DateTime?                 @map("reapply_eligible_at") @db.Timestamptz(6)
+  leftAt            DateTime?                 @map("left_at") @db.Timestamptz(6)
+  removedAt         DateTime?                 @map("removed_at") @db.Timestamptz(6)
+  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  community  Community @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  user       User      @relation("CommunityMemberUser", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy User?     @relation("CommunityMembershipReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  // Partial unique indexes (one ACTIVE and one PENDING per community/user)
+  // and active-ban rejection trigger live in migration SQL.
+  @@index([communityId, userId, status])
+  @@index([communityId, status, requestedAt])
+  @@index([userId, status])
+  @@index([status, expiresAt])
+  @@map("community_memberships")
+}
+
+model CommunityBan {
+  id           String    @id @default(uuid()) @db.Uuid
+  communityId  String    @map("community_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  bannedById   String    @map("banned_by_id") @db.Uuid
+  reason       String
+  reversedAt   DateTime? @map("reversed_at") @db.Timestamptz(6)
+  reversedById String?   @map("reversed_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  community  Community @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  user       User      @relation("CommunityBanSubject", fields: [userId], references: [id], onDelete: Restrict)
+  bannedBy   User      @relation("CommunityBanActor", fields: [bannedById], references: [id], onDelete: Restrict)
+  reversedBy User?     @relation("CommunityBanReversedBy", fields: [reversedById], references: [id], onDelete: SetNull)
+
+  appeals Appeal[]
+
+  // Partial unique active-ban index (WHERE reversed_at IS NULL) lives in migration SQL.
+  @@index([communityId, userId, reversedAt])
+  @@index([userId])
+  @@map("community_bans")
+}
+
+model CommunityTag {
+  id            String   @id @default(uuid()) @db.Uuid
+  communityId   String   @map("community_id") @db.Uuid
+  tag           String
+  normalizedTag String   @map("normalized_tag")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+
+  @@unique([communityId, normalizedTag])
+  @@index([normalizedTag])
+  @@map("community_tags")
+}
+
+// =============================================================================
+// 5. CONTENT
+//    Owners: PostsModule (Post, PostRevision, PostDraft, PostMedia)
+//            CommentsModule (Comment)
+//            VotesModule (Vote)
+//    Note: No denormalized vote-counter columns on Post or Comment.
+// =============================================================================
+
+model Post {
+  id          String    @id @default(uuid()) @db.Uuid
+  // Approved GAP-02: NULL = personal post; non-NULL = community post.
+  communityId String?   @map("community_id") @db.Uuid
+  authorId    String    @map("author_id") @db.Uuid
+  title       String?
+  content     String
+  // Neutral status string — broader post moderation/status enum not frozen in WP3.
+  status      String
+  isPinned    Boolean   @default(false) @map("is_pinned")
+  pinnedOrder Int?      @map("pinned_order")
+  pinnedAt    DateTime? @map("pinned_at") @db.Timestamptz(6)
+  editedAt    DateTime? @map("edited_at") @db.Timestamptz(6)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  community Community? @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  author    User       @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+
+  revisions PostRevision[]
+  media     PostMedia[]
+  comments  Comment[]
+  votes     Vote[]
+
+  @@index([communityId, createdAt])
+  @@index([communityId, isPinned, pinnedOrder])
+  @@index([authorId, createdAt])
+  @@index([status, deletedAt, createdAt])
+  @@map("posts")
+}
+
+model PostRevision {
+  id              String   @id @default(uuid()) @db.Uuid
+  postId          String   @map("post_id") @db.Uuid
+  editedById      String   @map("edited_by_id") @db.Uuid
+  revisionNumber  Int      @map("revision_number")
+  previousTitle   String?  @map("previous_title")
+  previousContent String   @map("previous_content")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  post     Post @relation(fields: [postId], references: [id], onDelete: Restrict)
+  editedBy User @relation("PostRevisionActor", fields: [editedById], references: [id], onDelete: Restrict)
+
+  @@unique([postId, revisionNumber])
+  @@index([editedById])
+  @@map("post_revisions")
+}
+
+model PostDraft {
+  id          String   @id @default(uuid()) @db.Uuid
+  authorId    String   @map("author_id") @db.Uuid
+  communityId String?  @map("community_id") @db.Uuid
+  title       String?
+  content     String
+  lastSavedAt DateTime @default(now()) @map("last_saved_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  author    User       @relation("PostDraftAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  community Community? @relation(fields: [communityId], references: [id], onDelete: SetNull)
+
+  @@index([authorId, updatedAt])
+  @@index([communityId])
+  @@map("post_drafts")
+}
+
+model Comment {
+  id              String    @id @default(uuid()) @db.Uuid
+  postId          String    @map("post_id") @db.Uuid
+  authorId        String    @map("author_id") @db.Uuid
+  // Same-post composite FK and 1-level direct reply trigger live in migration SQL.
+  parentCommentId String?   @map("parent_comment_id") @db.Uuid
+  content         String
+  // Neutral status string — deletion & child-reply visibility pending DEC-011.
+  status          String
+  editedAt        DateTime? @map("edited_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  post          Post      @relation(fields: [postId], references: [id], onDelete: Restrict)
+  author        User      @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  parentComment Comment?  @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Restrict)
+  replies       Comment[] @relation("CommentReplies")
+  votes         Vote[]
+
+  // Composite unique target key for same-post reply FK in migration SQL.
+  @@unique([id, postId])
+  @@index([postId, createdAt])
+  @@index([parentCommentId, createdAt])
+  @@index([authorId, createdAt])
+  @@map("comments")
+}
+
+model Vote {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  // Exclusive Post XOR Comment CHECK (num_nonnulls(post_id, comment_id) = 1)
+  // lives in migration SQL. Existing unique constraints below guarantee
+  // one vote per user/post and one vote per user/comment once XOR is enforced.
+  postId    String?  @map("post_id") @db.Uuid
+  commentId String?  @map("comment_id") @db.Uuid
+  voteType  VoteType @map("vote_type")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user    User     @relation("VoteUser", fields: [userId], references: [id], onDelete: Restrict)
+  post    Post?    @relation(fields: [postId], references: [id], onDelete: Restrict)
+  comment Comment? @relation(fields: [commentId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, postId])
+  @@unique([userId, commentId])
+  @@index([postId])
+  @@index([commentId])
+  @@map("votes")
+}
+
+// =============================================================================
+// 6. MEDIA
+//    Owners: MediaModule (Media)
+//            PostsModule (PostMedia)
+//            MessagingModule (MessageMedia)
+//    Note: No binary data stored in PostgreSQL.
+// =============================================================================
+
+model Media {
+  id               String                @id @default(uuid()) @db.Uuid
+  uploadedById     String?               @map("uploaded_by_id") @db.Uuid
+  storageKey       String                @unique @map("storage_key")
+  originalFilename String?               @map("original_filename")
+  mimeType         String                @map("mime_type")
+  sizeBytes        Int                   @map("size_bytes")
+  width            Int?
+  height           Int?
+  checksum         String
+  processingStatus MediaProcessingStatus @map("processing_status")
+  variants         Json?
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  uploadedBy    User?          @relation("MediaUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  userAvatar    User?          @relation("UserAvatar")
+  communityIcon Community?     @relation("CommunityIcon")
+  postLinks     PostMedia[]
+  messageLinks  MessageMedia[]
+
+  @@index([uploadedById])
+  @@index([processingStatus, createdAt])
+  @@map("media")
+}
+
+model PostMedia {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @map("post_id") @db.Uuid
+  mediaId   String   @map("media_id") @db.Uuid
+  sortOrder Int      @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  post  Post  @relation(fields: [postId], references: [id], onDelete: Cascade)
+  // Restrict preserves Media assets when an association is removed.
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+
+  @@unique([postId, mediaId])
+  @@unique([postId, sortOrder])
+  @@index([mediaId])
+  @@map("post_media")
+}
+
+model MessageMedia {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  mediaId   String   @map("media_id") @db.Uuid
+  sortOrder Int      @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  // Restrict preserves Media assets when an association is removed.
+  media   Media   @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+
+  @@unique([messageId, mediaId])
+  @@unique([messageId, sortOrder])
+  @@index([mediaId])
+  @@map("message_media")
+}
+
+// =============================================================================
+// 7. MESSAGING (One-to-One MVP Only — Group Chat Deferred)
+//    Owner: MessagingModule (Conversation, ConversationParticipant, Message,
+//           MessageRequest, MessageMedia)
+//    Note: Canonical pair ordering CHECK, exact 2-participant deferred
+//    constraint trigger, pair-consistency guard, and message sender composite
+//    FK live in migration SQL (GAP-04).
+// =============================================================================
+
+model Conversation {
+  id                String   @id @default(uuid()) @db.Uuid
+  // Canonical ordered participant pair: participantLowId < participantHighId (GAP-04).
+  participantLowId  String   @map("participant_low_id") @db.Uuid
+  participantHighId String   @map("participant_high_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  participantLow  User                      @relation("ConversationParticipantLow", fields: [participantLowId], references: [id], onDelete: Restrict)
+  participantHigh User                      @relation("ConversationParticipantHigh", fields: [participantHighId], references: [id], onDelete: Restrict)
+  participants    ConversationParticipant[]
+  messages        Message[]
+
+  @@unique([participantLowId, participantHighId])
+  @@index([participantHighId])
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  joinedAt       DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
+  leftAt         DateTime? @map("left_at") @db.Timestamptz(6)
+  lastReadAt     DateTime? @map("last_read_at") @db.Timestamptz(6)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, userId])
+  @@index([userId, leftAt])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  senderId       String    @map("sender_id") @db.Uuid
+  content        String?
+  // Neutral status string — edit/delete/unsend lifecycle pending DEC-009.
+  status         String
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz(6)
+  readAt         DateTime? @map("read_at") @db.Timestamptz(6)
+  editedAt       DateTime? @map("edited_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  conversation Conversation   @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  sender       User           @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+  media        MessageMedia[]
+
+  // Composite FK (conversation_id, sender_id) -> conversation_participants
+  // lives in migration SQL.
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@map("messages")
+}
+
+model MessageRequest {
+  id          String    @id @default(uuid()) @db.Uuid
+  senderId    String    @map("sender_id") @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  // Neutral status string — initiation/acceptance/expiry pending DEC-008.
+  status      String
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz(6)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
+
+  sender    User @relation("MessageRequestSender", fields: [senderId], references: [id], onDelete: Restrict)
+  recipient User @relation("MessageRequestRecipient", fields: [recipientId], references: [id], onDelete: Restrict)
+
+  @@index([recipientId, status, createdAt])
+  @@index([senderId, recipientId, status])
+  @@map("message_requests")
+}
+
+// =============================================================================
+// 8. NOTIFICATIONS
+//    Owner: NotificationsModule (Notification)
+// =============================================================================
+
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  actorId     String?   @map("actor_id") @db.Uuid
+  // Neutral event/target strings — exact semantics pending DEC-013.
+  eventType   String    @map("event_type")
+  targetType  String?   @map("target_type")
+  targetId    String?   @map("target_id") @db.Uuid
+  payload     Json?
+  readAt      DateTime? @map("read_at") @db.Timestamptz(6)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  recipient User  @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Restrict)
+  actor     User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([recipientId, readAt, createdAt])
+  @@index([actorId])
+  @@map("notifications")
+}
+
+// =============================================================================
+// 9. MODERATION
+//    Owner: ModerationModule (Report, ModerationAction, Appeal)
+//    Note: Polymorphic target_type/target_id cannot carry conventional FKs;
+//    owning application services must validate target existence and type.
+// =============================================================================
+
+model Report {
+  id         String    @id @default(uuid()) @db.Uuid
+  reporterId String    @map("reporter_id") @db.Uuid
+  reviewerId String?   @map("reviewer_id") @db.Uuid
+  targetType String    @map("target_type")
+  targetId   String    @map("target_id") @db.Uuid
+  reason     String
+  details    String?
+  // Neutral status string — exact workflow enum pending review.
+  status     String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(6)
+
+  reporter User  @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  reviewer User? @relation("ReportReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  actions ModerationAction[]
+  appeals Appeal[]
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@index([reporterId])
+  @@index([reviewerId])
+  @@map("reports")
+}
+
+model ModerationAction {
+  id              String   @id @default(uuid()) @db.Uuid
+  reportId        String?  @map("report_id") @db.Uuid
+  actorId         String   @map("actor_id") @db.Uuid
+  actionType      String   @map("action_type")
+  targetType      String   @map("target_type")
+  targetId        String   @map("target_id") @db.Uuid
+  reason          String?
+  policyReference String?  @map("policy_reference")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report Report? @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  actor  User    @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([reportId])
+  @@index([actorId])
+  @@index([targetType, targetId])
+  @@map("moderation_actions")
+}
+
+model Appeal {
+  id             String    @id @default(uuid()) @db.Uuid
+  appellantId    String    @map("appellant_id") @db.Uuid
+  reviewerId     String?   @map("reviewer_id") @db.Uuid
+  communityBanId String?   @map("community_ban_id") @db.Uuid
+  reportId       String?   @map("report_id") @db.Uuid
+  reason         String
+  // Neutral status string — appeal lifecycle & co-owner arbitration pending DEC-005.
+  status         String
+  decisionNote   String?   @map("decision_note")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+
+  appellant    User          @relation("AppealAppellant", fields: [appellantId], references: [id], onDelete: Restrict)
+  reviewer     User?         @relation("AppealReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  communityBan CommunityBan? @relation(fields: [communityBanId], references: [id], onDelete: Restrict)
+  report       Report?       @relation(fields: [reportId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([appellantId])
+  @@index([reviewerId])
+  @@index([communityBanId])
+  @@index([reportId])
+  @@map("appeals")
+}
+
+// =============================================================================
+// 10. SHARED INFRASTRUCTURE
+//     Owners: Shared AuditService (AuditEvent — append-only)
+//             Shared Event/Outbox Infrastructure (OutboxEvent)
+// =============================================================================
+
+model AuditEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  // Nullable + SetNull preserves audit records permanently (no Cascade delete).
+  // Append-only immutability (no UPDATE/DELETE) enforced by trigger in migration SQL.
+  actorId         String?  @map("actor_id") @db.Uuid
+  action          String
+  targetType      String   @map("target_type")
+  targetId        String?  @map("target_id")
+  reason          String?
+  correlationId   String?  @map("correlation_id")
+  policyReference String?  @map("policy_reference")
+  metadata        Json?
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation("AuditEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@index([correlationId])
+  @@map("audit_events")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type")
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id")
+  payload       Json
+  // Neutral status string — outbox/worker strategy pending ARC-004.
+  status        String
+  attemptCount  Int       @default(0) @map("attempt_count")
+  lastError     String?   @map("last_error")
+  availableAt   DateTime? @map("available_at") @db.Timestamptz(6)
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, availableAt, createdAt])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
 }

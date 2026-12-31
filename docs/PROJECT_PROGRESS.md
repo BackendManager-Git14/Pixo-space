@@ -1,30 +1,31 @@
 # PIXO Project Progress and Change Control
 
-**Current Phase:** Foundation / architecture and database design planning.
+**Current Phase:** WP3 — Completed and verified against live PostgreSQL `18.6` (`pixo_test` during verification, renamed in-place to `pixo_test_krishna`; ready for review/commit before WP4).
 
-**Last Updated:** 2026-12-29
+**Last Updated:** 2026-12-31
 
 ---
 
 ## 1. Current Checkpoint
 
-| Task    | Description                                         | Status               |
-| ------- | --------------------------------------------------- | -------------------- |
-| Task 01 | Workspace inspection                                | Completed            |
-| Task 02 | PRD requirements extraction                         | Completed            |
-| Task 03 | System context and high-level architecture proposal | Completed — proposal |
-| Task 04 | Monorepo and backend module architecture design     | Completed — proposal |
-| Task 05 | Monorepo initialization                             | Completed            |
-| Task 06 | README, database roadmap and GitHub publication     | In progress          |
-| Task 07 | Database requirements and scope freeze              | Not started          |
-| Task 08 | Domain ownership and entity mapping                 | Not started          |
-| Task 09 | Conceptual ER design                                | Not started          |
-| Task 10 | Logical database design                             | Not started          |
-| Task 11 | Physical PostgreSQL design                          | Not started          |
-| Task 12 | Prisma schema design                                | Not started          |
-| Task 13 | Migration strategy and initial migrations           | Not started          |
-| Task 14 | Seed strategy and database tests                    | Not started          |
-| Task 15 | Database readiness review                           | Not started          |
+| Task    | Description                                          | Status                        |
+| ------- | ---------------------------------------------------- | ----------------------------- |
+| Task 01 | Workspace inspection                                 | Completed                     |
+| Task 02 | PRD requirements extraction                          | Completed                     |
+| Task 03 | System context and high-level architecture proposal  | Completed — proposal          |
+| Task 04 | Monorepo and backend module architecture design      | Completed — proposal          |
+| Task 05 | Monorepo initialization                              | Completed                     |
+| Task 06 | README, database roadmap and GitHub publication      | Completed                     |
+| Task 07 | Database requirements and scope freeze               | Completed                     |
+| Task 08 | Domain ownership and entity mapping                  | Completed                     |
+| Task 09 | Conceptual ER design                                 | Completed                     |
+| Task 10 | Logical database design                              | Completed                     |
+| Task 11 | Physical PostgreSQL design                           | Completed                     |
+| WP1     | Prisma 7 tooling and PostgreSQL foundation           | Completed (`7c56ff2`)         |
+| WP2     | Prisma 7 domain schema baseline (32 models)          | Completed (superseded by WP3) |
+| WP3     | Finalized schema (37 models), initial migration & CI | Completed (verified PG 18.6)  |
+| WP4     | Seed strategy and database tests                     | Not started                   |
+| WP5     | Database readiness review                            | Not started                   |
 
 > These are project planning labels, not proof that future work has started. Tasks 07–15 map to Phases 0–8 in [`docs/database/DATABASE_DESIGN_ROADMAP.md`](database/DATABASE_DESIGN_ROADMAP.md).
 

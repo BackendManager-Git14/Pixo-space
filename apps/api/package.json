@@ -8,12 +8,15 @@
     "build": "nest build",
     "start": "node dist/main.js",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.config.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.config.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.config.cjs",
+    "test:integration": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.integration.config.cjs",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate:status": "prisma migrate status",
-    "db:migrate:deploy": "prisma migrate deploy"
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:test:migrate:status": "node scripts/prisma-test-migrate.mjs status",
+    "db:test:migrate:deploy": "node scripts/prisma-test-migrate.mjs deploy"
   },
   "dependencies": {
     "@nestjs/common": "^12.8.0",

@@ -1,8 +1,11 @@
 # PIXO Prisma 7 Setup (`@pixo/api`)
 
-This directory contains the Prisma 7 foundation for the PIXO backend modular monolith.
+This directory contains the Prisma 7 configuration, **WP3 finalized domain schema** (`37` models, `8` approved enums), and the initial ordered migration history (`20261231072000_init`) including custom PostgreSQL `18` integrity constraints, partial unique indexes, composite foreign keys, and triggers.
 
-> **Current Stage (WP1):** Generator and datasource configuration only. No business models, enums, migrations, seed scripts, or test factories exist yet.
+See:
+
+- [`docs/database/DATABASE_SCHEMA_REFERENCE.md`](../../../docs/database/DATABASE_SCHEMA_REFERENCE.md) — full model inventory, custom SQL constraints, referential actions, and app-enforced rules.
+- [`docs/database/MIGRATION_WORKFLOW.md`](../../../docs/database/MIGRATION_WORKFLOW.md) — team collaboration rules, safe test-DB guard, CI workflow, and failed-migration recovery.
 
 ## Prisma 7 Architecture
 
@@ -10,61 +13,64 @@ This directory contains the Prisma 7 foundation for the PIXO backend modular mon
 - **Configuration file:** `apps/api/prisma.config.ts` (`defineConfig`). In Prisma 7, the datasource connection URL lives in `prisma.config.ts`, **not** in `schema.prisma`.
 - **Generator:** `prisma-client` outputting native ESM TypeScript files to `apps/api/src/generated/prisma/` (gitignored).
 - **Driver adapter:** `PrismaPg` (`@prisma/adapter-pg` + `pg`) injected via `PrismaService` inside `PrismaModule` (explicitly imported where needed — not `@Global()`).
-- **Typechecking:** `apps/api/prisma.config.ts` is typechecked via `apps/api/tsconfig.config.json` (excluded from production `dist/`).
+- **Typechecking:** `apps/api/prisma.config.ts` is typechecked via `apps/api/tsconfig.config.json`; test files are typechecked via `apps/api/tsconfig.test.json`.
 
-## Approved Schema Conventions (For Future WP2+ Models)
+## Model Inventory (37 Entities)
 
-- UUID v4 primary keys and UUID foreign keys (`@db.Uuid`).
-- `TIMESTAMPTZ(6)` timestamps stored in UTC (`@db.Timestamptz(6)`).
-- PostgreSQL `snake_case` table and column names via `@@map` and `@map`.
-- Prisma `camelCase` field names.
+| Domain / Owner                                               | Models                                                                                                                                             |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Identity, Roles & Auth** (`UsersModule`, `AuthModule`)     | `User`, `PlatformRoleAssignment`, `Session`, `EmailVerificationToken`, `PasswordResetToken`, `MfaFactor`, `MfaRecoveryCode`, `UserPrivacySettings` |
+| **Onboarding** (`UsersModule`)                               | `Interest`, `UserInterest`                                                                                                                         |
+| **Social Graph** (`SocialGraphModule`)                       | `Follow`, `FollowRequest`, `Block`                                                                                                                 |
+| **Communities** (`CommunitiesModule`)                        | `Category`, `Community`, `CommunityOwner`, `CommunityMembership`, `CommunityBan`, `CommunityTag`                                                   |
+| **Content** (`PostsModule`, `CommentsModule`, `VotesModule`) | `Post`, `PostRevision`, `PostDraft`, `Comment`, `Vote`                                                                                             |
+| **Media** (`MediaModule`, `PostsModule`, `MessagingModule`)  | `Media`, `PostMedia`, `MessageMedia`                                                                                                               |
+| **Messaging** (`MessagingModule`)                            | `Conversation`, `ConversationParticipant`, `Message`, `MessageRequest`                                                                             |
+| **Notifications** (`NotificationsModule`)                    | `Notification`                                                                                                                                     |
+| **Moderation** (`ModerationModule`)                          | `Report`, `ModerationAction`, `Appeal`                                                                                                             |
+| **Shared Infrastructure** (`AuditService`, Outbox)           | `AuditEvent`, `OutboxEvent`                                                                                                                        |
 
 ## Local PostgreSQL Prerequisites & Environment Configuration
 
-- Install PostgreSQL `18` locally (Docker is not required for the current local setup).
-- Each developer should create two separate local databases:
-  - Development database (for example, `pixo_dev`)
-  - Test database (for example, `pixo_test`)
-- Copy `.env.example` at the repository root to a private local `.env` (or `apps/api/.env`) and set your local connection strings. **Never commit `.env` files or real credentials.**
-- **Precedence:** Both NestJS (`ConfigModule`) and Prisma CLI (`apps/api/prisma.config.ts`) load environment variables in the same order: `process.env` > `apps/api/.env` > repository-root `.env`.
-- `DATABASE_URL` and `TEST_DATABASE_URL` must use `postgres://` or `postgresql://`, include a host and database name, and must not be blank when set.
-- `DATABASE_URL` is optional during WP1 foundation startup.
-- `TEST_DATABASE_URL` is optional for ordinary backend startup and reserved for automated PostgreSQL integration tests. Env validation catches identical or obviously equivalent dev/test URLs, **but URL comparison alone cannot prove two URLs point to different physical databases** (authoritative DB-identity checks belong in the future test harness).
+- Install PostgreSQL `18` locally (Docker is not required for local setup).
+- Each developer must maintain two independent local databases (migrations are shared via Git, never via shared database instances):
+  - Development: `pixo_dev_<developer_identifier>` (for example, `pixo_dev_krishna`)
+  - Test: `pixo_test_<developer_identifier>` (for example, `pixo_test_krishna`)
+- GitHub Actions CI uses its own isolated ephemeral `pixo_test_ci` database.
+- Never run destructive test operations against development or production databases.
+- Copy `.env.example` at the repository root to a private local `.env` (or `apps/api/.env`). **Never commit `.env` files, real credentials, or MFA encryption keys.**
+- **Precedence:** Both NestJS (`ConfigModule`) and Prisma CLI (`apps/api/prisma.config.ts`) load environment variables in order: `process.env` > `apps/api/.env` > repository-root `.env`.
 
 ## Team Workflow Commands
 
-Do not rely on globally installed Prisma. Run all commands through the workspace's pinned dependencies from the repository root (`pixo-platform/`):
+Run through the workspace's pinned dependencies from the repository root (`pixo-platform/`):
 
 ```bash
-# If pnpm is on PATH:
-pnpm db:generate
+# Using global pnpm:
 pnpm db:validate
-pnpm db:migrate:status
-pnpm db:migrate:deploy
+pnpm db:generate
+pnpm db:migrate:deploy       # targets DATABASE_URL (dev DB)
+pnpm db:migrate:status       # targets DATABASE_URL (dev DB)
+pnpm db:test:migrate:deploy  # guarded — targets TEST_DATABASE_URL (pixo_test*)
+pnpm db:test:migrate:status  # guarded — targets TEST_DATABASE_URL (pixo_test*)
+pnpm test:integration        # guarded — targets TEST_DATABASE_URL (pixo_test*)
 
 # On Windows shells without global pnpm shim:
-corepack pnpm --filter @pixo/api db:generate
 corepack pnpm --filter @pixo/api db:validate
-corepack pnpm --filter @pixo/api db:migrate:status
+corepack pnpm --filter @pixo/api db:generate
 corepack pnpm --filter @pixo/api db:migrate:deploy
+corepack pnpm --filter @pixo/api db:migrate:status
+corepack pnpm --filter @pixo/api db:test:migrate:deploy
+corepack pnpm --filter @pixo/api db:test:migrate:status
+corepack pnpm --filter @pixo/api test:integration
 ```
 
-### Prisma Client Generation (Required After Clone)
-
-Generated output lives in `apps/api/src/generated/prisma/` and is excluded from Git. Run `db:generate` explicitly after a fresh clone, dependency install, pulling schema changes, or switching branches — before running `typecheck`, `test`, or `build`.
+Generated client output lives in `apps/api/src/generated/prisma/` (gitignored). Run `db:generate` after a fresh clone, dependency install, pulling schema changes, or switching branches — before running `typecheck`, `test`, or `build`.
 
 ### pnpm 10 Build-Script Notice
 
-pnpm 10 ignores dependency lifecycle build scripts by default (including `@prisma/engines@7.10.1`, `prisma@7.10.1`, `@parcel/watcher@2.6.0`, and `@scarf/scarf@1.4.0`). Do **not** blindly approve arbitrary build scripts. In the current WP1 setup, `prisma validate` and `prisma generate` succeed without approving them. Migration-specific script behavior will be verified once WP3 migration work begins.
+pnpm 10 ignores dependency lifecycle build scripts by default (including `@prisma/engines@7.10.1`, `prisma@7.10.1`, `@parcel/watcher@2.6.0`, and `@scarf/scarf@1.4.0`). Do **not** blindly approve arbitrary build scripts. Current `prisma validate`, `prisma generate`, and `prisma migrate diff` succeed without approving them.
 
-### Migration Conventions (For Future WP3+)
+### Seed Data Rule
 
-- Migrations are committed under `apps/api/prisma/migrations/` as one ordered history for the modular monolith.
-- Never edit, squash, or delete migrations that have been shared on `main`. Always create forward migrations.
-- No destructive database reset scripts are provided here.
-
-### Safety Rules
-
-- Never point `TEST_DATABASE_URL` at your development database.
-- Never commit local database dumps, `.env` files, or generated Prisma Client artifacts.
-- Never print or log database connection strings or credentials.
+No seed scripts exist yet. Reference category and interest names must not be invented in seed data until approved lists are placed in the repository.
