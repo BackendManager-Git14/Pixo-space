@@ -1,15 +1,21 @@
 import { Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import type { ConfigService } from '@nestjs/config';
 import type { AppEnv } from '../../config/env.validation.js';
 import { PrismaService } from './prisma.service.js';
 
 function createConfigService(databaseUrl?: string): ConfigService<AppEnv, true> {
-  return new ConfigService<AppEnv, true>({
+  const values: AppEnv = {
     NODE_ENV: 'test',
     API_PORT: 3000,
     WEB_ORIGIN: 'http://localhost:5173',
     DATABASE_URL: databaseUrl,
-  });
+  };
+
+  return {
+    get<K extends keyof AppEnv>(key: K): AppEnv[K] {
+      return values[key];
+    },
+  } as unknown as ConfigService<AppEnv, true>;
 }
 
 function stubAsyncMethod<T extends object, K extends keyof T>(
