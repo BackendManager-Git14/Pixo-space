@@ -137,6 +137,7 @@ The development environment was initialized with:
 - Node.js `v24.11.1`
 - `pnpm` `10.34.10` through Corepack
 - PostgreSQL `18.6`
+- Prisma `7.10.1` (`@prisma/client@7.10.1`, `@prisma/adapter-pg@7.10.1`, `pg@8.23.1`)
 - TypeScript `5.9.3`
 - ESLint `9`
 - Prettier `3`
@@ -336,13 +337,14 @@ Tests must be introduced alongside implementation, not postponed until the entir
 
 ## Development Setup
 
-Docker is **not** required; the current development environment uses a locally installed PostgreSQL service.
+Docker is **not** required; the current development environment uses a locally installed PostgreSQL 18 service.
 
-> **Database note:** Prisma schema, data models, and database migrations are **not yet implemented**. `DATABASE_URL` is currently a placeholder, and the backend starts without connecting to PostgreSQL.
+> **Database note:** Prisma 7 tooling and `PrismaService`/`PrismaModule` are installed (WP1 foundation), while business models, enums, migrations, and seed scripts are **not yet implemented**. `DATABASE_URL` and `TEST_DATABASE_URL` are optional during current foundation startup, and the backend starts cleanly without connecting to PostgreSQL.
 
 1. Install the supported Node.js LTS version (`>=22.0.0`; initialized with `v24.11.1`).
 2. Enable or use Corepack (provides pinned `pnpm@10.34.10`).
-3. Install dependencies from the repository root:
+3. Ensure PostgreSQL `18` is installed locally if you plan to configure database connections. Each developer should maintain two separate local databases: one for development (for example, `pixo_dev`) and a separate one for automated tests (for example, `pixo_test`). Never point `TEST_DATABASE_URL` at your development database.
+4. Install dependencies from the repository root:
 
    ```bash
    # If pnpm is enabled globally on PATH:
@@ -352,8 +354,22 @@ Docker is **not** required; the current development environment uses a locally i
    corepack pnpm install
    ```
 
-4. Copy `.env.example` to `.env` for local overrides and configure `DATABASE_URL` for your local PostgreSQL instance when database integration begins. Never commit `.env` or real credentials.
-5. Start the applications:
+   _(pnpm 10 ignores dependency build scripts by default — including `@prisma/engines@7.10.1` and `prisma@7.10.1`. Do not blindly approve arbitrary scripts; current `validate`/`generate` tooling works without approving them. Migration-time behavior will be verified when migration work begins.)_
+
+5. **Generate Prisma Client (required after fresh clone, install, or schema changes):**
+
+   The generated client at `apps/api/src/generated/prisma/` is gitignored. Generate it before running `typecheck`, `test`, or `build`:
+
+   ```bash
+   # Using global pnpm:
+   pnpm db:generate
+
+   # Using Corepack directly:
+   corepack pnpm --filter @pixo/api db:generate
+   ```
+
+6. Copy `.env.example` to a private local `.env` at the repository root (or `apps/api/.env`) and configure developer-specific `DATABASE_URL` and `TEST_DATABASE_URL` values when database integration begins. Both NestJS and Prisma CLI load `apps/api/.env` first, then fall back to repository-root `.env`. Never commit `.env` or real credentials.
+7. Start the applications:
 
    ```bash
    # Using global pnpm:
@@ -366,28 +382,47 @@ Docker is **not** required; the current development environment uses a locally i
    corepack pnpm --filter @pixo/api dev
    ```
 
+See [`apps/api/prisma/README.md`](apps/api/prisma/README.md) for detailed Prisma 7 setup and workflow guidance.
+
 ### Verified Package Scripts
 
 **Root (`package.json`):**
 
-| Script         | Command                                                     | Purpose                           |
-| -------------- | ----------------------------------------------------------- | --------------------------------- |
-| `dev`          | `pnpm --parallel --filter @pixo/web --filter @pixo/api dev` | Run both dev servers              |
-| `dev:web`      | `pnpm --filter @pixo/web dev`                               | Run `@pixo/web` dev server        |
-| `dev:api`      | `pnpm --filter @pixo/api dev`                               | Run `@pixo/api` dev server        |
-| `build`        | `pnpm -r build`                                             | Build all workspace apps          |
-| `lint`         | `eslint .`                                                  | Run ESLint across workspace       |
-| `typecheck`    | `pnpm -r typecheck`                                         | Run TypeScript checks across apps |
-| `test`         | `pnpm -r test`                                              | Run tests across apps             |
-| `format`       | `prettier --write .`                                        | Format files with Prettier        |
-| `format:check` | `prettier --check .`                                        | Verify Prettier formatting        |
+| Script              | Command                                                     | Purpose                                      |
+| ------------------- | ----------------------------------------------------------- | -------------------------------------------- |
+| `dev`               | `pnpm --parallel --filter @pixo/web --filter @pixo/api dev` | Run both dev servers                         |
+| `dev:web`           | `pnpm --filter @pixo/web dev`                               | Run `@pixo/web` dev server                   |
+| `dev:api`           | `pnpm --filter @pixo/api dev`                               | Run `@pixo/api` dev server                   |
+| `build`             | `pnpm -r build`                                             | Build all workspace apps                     |
+| `lint`              | `eslint .`                                                  | Run ESLint across workspace                  |
+| `typecheck`         | `pnpm -r typecheck`                                         | Run TypeScript checks across apps            |
+| `test`              | `pnpm -r test`                                              | Run tests across apps                        |
+| `format`            | `prettier --write .`                                        | Format files with Prettier                   |
+| `format:check`      | `prettier --check .`                                        | Verify Prettier formatting                   |
+| `db:generate`       | `pnpm --filter @pixo/api db:generate`                       | Generate Prisma Client (gitignored)          |
+| `db:validate`       | `pnpm --filter @pixo/api db:validate`                       | Validate `apps/api/prisma/schema.prisma`     |
+| `db:migrate:status` | `pnpm --filter @pixo/api db:migrate:status`                 | Check migration status (requires `.env`)     |
+| `db:migrate:deploy` | `pnpm --filter @pixo/api db:migrate:deploy`                 | Apply committed migrations (requires `.env`) |
 
-_(When the global `pnpm` shim is unavailable, run recursive commands directly with `corepack pnpm -r <script>`, e.g., `corepack pnpm -r build`, `corepack pnpm -r typecheck`, `corepack pnpm -r test`, and root scripts with `corepack pnpm lint` / `corepack pnpm format:check`.)_
+_(When the global `pnpm` shim is unavailable, run recursive commands directly with `corepack pnpm -r <script>`, database commands with `corepack pnpm --filter @pixo/api <script>`, and root lint/format with `corepack pnpm lint` / `corepack pnpm format:check`.)_
 
 **App-level scripts:**
 
 - `@pixo/web`: `dev`, `build`, `preview`, `lint`, `typecheck`, `test` (Vitest).
-- `@pixo/api`: `dev`, `build`, `start`, `lint`, `typecheck`, `test` (Jest in ESM mode).
+- `@pixo/api`: `dev`, `build`, `start`, `lint`, `typecheck` (checks both `src/` and `prisma.config.ts`), `test` (Jest in ESM mode), `db:generate`, `db:validate`, `db:migrate:status`, `db:migrate:deploy`.
+
+### Standard Verification Order (Fresh Clone)
+
+```bash
+corepack pnpm install --frozen-lockfile
+corepack pnpm --filter @pixo/api db:validate
+corepack pnpm --filter @pixo/api db:generate
+corepack pnpm exec prettier --check .
+corepack pnpm lint
+corepack pnpm -r typecheck
+corepack pnpm -r test
+corepack pnpm -r build
+```
 
 ---
 

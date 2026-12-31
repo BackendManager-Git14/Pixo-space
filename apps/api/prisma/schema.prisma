@@ -1,0 +1,22 @@
+// PIXO Platform — Prisma 7 Schema Foundation (WP1)
+//
+// Scope: Generator and datasource foundation only.
+// Do NOT add business models, enums, or relationships until the approved
+// database design gates (WP2+) authorize them.
+//
+// Approved conventions for future models:
+// - UUID v4 primary keys and UUID foreign keys (@db.Uuid)
+// - TIMESTAMPTZ(6) timestamps stored in UTC (@db.Timestamptz(6))
+// - PostgreSQL snake_case table/column names via @@map and @map
+// - Prisma camelCase field names
+//
+// Datasource URL is configured in `apps/api/prisma.config.ts` (Prisma 7 convention).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}

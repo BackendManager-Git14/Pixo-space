@@ -28,6 +28,7 @@ async function bootstrap(): Promise<void> {
   );
 
   app.useGlobalFilters(new HttpExceptionFilter());
+  app.enableShutdownHooks();
 
   // No global /api/v1 prefix is forced yet to avoid prematurely finalizing the API contract.
   // OpenAPI/Swagger documentation is served at /docs.
