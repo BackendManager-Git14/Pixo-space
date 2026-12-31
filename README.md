@@ -292,7 +292,7 @@ REST is the selected API style.
 
 The API version prefix, exact endpoint paths, DTOs, response shapes, status codes, pagination conventions, and error formats must be finalized in the API contract phase.
 
-`/api/v1` is a **proposal**, not yet a final approved decision. The current backend foundation exposes `GET /`, `GET /health`, and Swagger UI at `/docs` without forcing a global `/api/v1` prefix.
+All application API routes use the approved global **`/api/v1`** prefix (for example, `GET /api/v1` and `GET /api/v1/health`). Swagger UI remains at **`/docs`**.
 
 Swagger/OpenAPI documentation should accurately describe implemented endpoints.
 
@@ -378,7 +378,7 @@ Docker is **not** required; the current development environment uses a locally i
    # Using global pnpm:
    pnpm dev          # Run frontend and backend in parallel
    pnpm dev:web      # Frontend only (http://localhost:5173)
-   pnpm dev:api      # Backend only (http://localhost:3000 | /health | /docs)
+   pnpm dev:api      # Backend only (http://localhost:3000/api/v1 | /api/v1/health | /docs)
 
    # Using Corepack directly (no global pnpm shim required):
    corepack pnpm --filter @pixo/web dev
@@ -444,7 +444,7 @@ The initial monorepo includes:
 - TypeScript configuration (`tsconfig.base.json` + app configs).
 - ESLint and Prettier.
 - Initial landing and not-found pages.
-- Initial API root (`GET /`) and health (`GET /health`) endpoints.
+- Initial API root (`GET /api/v1`) and health (`GET /api/v1/health`) endpoints.
 - Swagger setup (`/docs`).
 - Basic automated tests.
 - Environment validation foundation.

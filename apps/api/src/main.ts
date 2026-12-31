@@ -1,10 +1,9 @@
 import 'reflect-metadata';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { API_GLOBAL_PREFIX, configureApp, SWAGGER_DOCS_PATH } from './app.setup.js';
 import type { AppEnv } from './config/env.validation.js';
 
 async function bootstrap(): Promise<void> {
@@ -14,35 +13,14 @@ async function bootstrap(): Promise<void> {
   const port = configService.get('API_PORT', { infer: true });
   const webOrigin = configService.get('WEB_ORIGIN', { infer: true });
 
-  app.enableCors({
-    origin: webOrigin,
-    credentials: true,
-  });
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-
-  app.useGlobalFilters(new HttpExceptionFilter());
-  app.enableShutdownHooks();
-
-  // No global /api/v1 prefix is forced yet to avoid prematurely finalizing the API contract.
-  // OpenAPI/Swagger documentation is served at /docs.
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('PIXO API')
-    .setDescription('PIXO platform backend foundation API (initial setup).')
-    .setVersion('0.1.0')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document);
+  configureApp(app, webOrigin);
 
   await app.listen(port);
-  Logger.log(`PIXO API listening on http://localhost:${port}`, 'Bootstrap');
-  Logger.log(`Swagger docs available at http://localhost:${port}/docs`, 'Bootstrap');
+  Logger.log(`PIXO API listening on http://localhost:${port}/${API_GLOBAL_PREFIX}`, 'Bootstrap');
+  Logger.log(
+    `Swagger docs available at http://localhost:${port}/${SWAGGER_DOCS_PATH}`,
+    'Bootstrap',
+  );
 }
 
 void bootstrap();
