@@ -6,12 +6,13 @@ PIXO is a community-oriented social platform where users can discover communitie
 
 The project is being developed as a modular, maintainable, secure full-stack application. Its architecture is designed to support a small collaborative development team and a staged MVP delivery.
 
-**Project status:** Foundation / architecture and database design phase.
+**Project status:** Stage 1 (Architecture and Foundation) completed (`c164ccc`); ready for Stage 2 — Identity and Security (**next task: WP4**).
 
 ---
 
 ## Documentation Index
 
+- [Team Development Workflow & AI Governance](docs/development/TEAM_DEVELOPMENT_WORKFLOW.md) — Approved application roadmap, stage gates (A–F), parallel work rules, Git workflow, and mandatory AI coding agent instructions.
 - [Database Design Roadmap](docs/database/DATABASE_DESIGN_ROADMAP.md) — Conceptual entity inventory, Phases 0–8, exit gates, and database rules to investigate.
 - [Database Schema Reference](docs/database/DATABASE_SCHEMA_REFERENCE.md) — WP3 finalized 37-model schema, custom PostgreSQL 18 constraints, triggers, and referential actions.
 - [Migration & Collaboration Workflow](docs/database/MIGRATION_WORKFLOW.md) — Per-developer DB setup, migration commands, test-DB safety guard, failed-migration recovery, and CI.
@@ -477,25 +478,15 @@ _Re-run checks whenever code or configuration is changed._
 
 ---
 
-## Development Workflow and AI Assistant Instructions
+## Development Workflow and Team Collaboration
 
-Any AI coding assistant working on PIXO must follow these rules:
+PIXO follows a **mandatory stage-gated workflow** (Gates A–F) designed for a team of 4–5 developers. Work inside each stage is decomposed into small work packages with approved interfaces, explicit file ownership, pull-request reviews, and formal stage-closure approval before moving forward.
 
-1. Read this README before proposing or editing code.
-2. Read the authoritative PRD before making product decisions.
-3. Read the [Database Design Roadmap](docs/database/DATABASE_DESIGN_ROADMAP.md) and [Open Decisions Register](docs/decisions/OPEN_DECISIONS.md) before database work.
-4. Inspect the current implementation before changing it.
-5. Follow the existing stack and workspace conventions.
-6. Work only on the current approved task and phase.
-7. Do not add unrequested functionality.
-8. Do not silently change an approved decision.
-9. Do not skip ahead in the roadmap.
-10. Do not create migrations before the database design is reviewed and approved.
-11. Do not change unrelated files.
-12. Run relevant checks after implementation.
-13. Report what was changed, what was tested, what passed, what failed, and what remains open.
-14. Do not create additional documentation/report files unless the task explicitly requires them.
-15. Ask for Product Owner review when a requirement or decision is unclear instead of inventing a solution.
+**All developers and AI coding agents must read and follow:**
+
+- [`docs/development/TEAM_DEVELOPMENT_WORKFLOW.md`](docs/development/TEAM_DEVELOPMENT_WORKFLOW.md) — central source for the application roadmap, stage gates, parallel vs. sequential rules, Git/PR/database collaboration, mandatory AI coding agent rules, and required task reporting format.
+
+Do not begin any new work package, modify shared architectural files without coordination, or advance to the next stage without Technical Architect authorization.
 
 ---
 
